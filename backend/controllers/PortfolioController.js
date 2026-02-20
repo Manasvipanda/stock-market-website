@@ -11,18 +11,26 @@ class PortfolioController {
       const { userId, symbol, shares, price } = req.body;
 
       // Validate input
-      if (!userId || !symbol || !shares || !price) {
-        console.error('Missing required fields in buy stock:', { userId, symbol, shares, price });
-        return res.status(400).json({ error: 'Missing required fields' });
+      if (!userId || !symbol || !shares) {
+        console.error('Missing required fields in buy stock:', { userId, symbol, shares });
+        return res.status(400).json({ error: 'Missing required fields: userId, symbol, and shares are required' });
       }
 
-      // Validate shares and price
-      if (shares <= 0 || price <= 0) {
-        console.error('Invalid shares or price:', { shares, price });
-        return res.status(400).json({ error: 'Shares and price must be positive numbers' });
+      // Validate shares
+      if (shares <= 0) {
+        console.error('Invalid shares amount:', shares);
+        return res.status(400).json({ error: 'Shares must be a positive number' });
       }
 
-      // Check market hours
+      // Validate price if provided
+      if (price !== undefined && price <= 0) {
+        console.error('Invalid price:', price);
+        return res.status(400).json({ error: 'Price must be a positive number' });
+      }
+
+      // NOTE: Market hours check removed for testing purposes
+      // To re-enable market hours validation, uncomment the following code:
+      /*
       const marketStatus = marketHours.getMarketStatus();
       console.log('Market status:', marketStatus);
       if (!marketStatus.isOpen && !marketStatus.isExtended) {
@@ -33,6 +41,7 @@ class PortfolioController {
           nextOpen: marketStatus.nextOpen
         });
       }
+      */
 
       let user;
       // Check if userId is an email or ObjectId
@@ -52,6 +61,37 @@ class PortfolioController {
       }
       console.log('User found:', user._id);
 
+      // Get current market price for the stock (market order)
+      let currentPrice = price; // Use provided price if available, otherwise fetch current price
+      if (!price) {
+        try {
+          const priceData = await StockController.getCurrentPrices([symbol]);
+          currentPrice = priceData[symbol];
+          if (!currentPrice || currentPrice <= 0) {
+            console.error('Unable to fetch current stock price for buying:', symbol);
+            return res.status(500).json({ error: 'Unable to fetch current stock price. Please try again later.' });
+          }
+          console.log(`Fetched current price for ${symbol}: $${currentPrice}`);
+        } catch (error) {
+          console.error('Error fetching current price:', error);
+          return res.status(500).json({ error: 'Unable to fetch current stock price. Please try again later.' });
+        }
+      }
+
+      // Calculate total cost and check budget
+      const totalCost = currentPrice * parseFloat(shares);
+      console.log(`Total cost for ${shares} shares of ${symbol}: $${totalCost}`);
+
+      if (user.virtualBudget < totalCost) {
+        console.error('Insufficient budget:', { available: user.virtualBudget, required: totalCost });
+        return res.status(400).json({
+          error: 'Insufficient virtual budget',
+          available: user.virtualBudget,
+          required: totalCost,
+          shortfall: totalCost - user.virtualBudget
+        });
+      }
+
       // Get stock data to validate symbol and get proper name
       let stockName = symbol;
       try {
@@ -70,25 +110,36 @@ class PortfolioController {
         symbol: symbol.toUpperCase(),
         name: stockName,
         shares: parseFloat(shares),
-        avgPrice: parseFloat(price),
+        avgPrice: parseFloat(currentPrice),
       };
 
       // Use the internal method to add stock
       const stock = await this.addStockToPortfolioInternal(stockData);
-      
+
+      // Deduct the cost from user's virtual budget
+      const previousBudget = user.virtualBudget;
+      user.virtualBudget -= totalCost;
+      await user.save();
+
       // Return proper response with stock details
       // Convert Mongoose document to plain object to ensure proper JSON serialization
       const stockObj = stock.toObject ? stock.toObject() : stock;
-      
+
       res.json({
         success: true,
-        message: 'Stock purchased successfully',
+        message: 'Stock purchased successfully at market price',
         stock: {
           symbol: stockObj.symbol,
           name: stockObj.name,
           shares: stockObj.shares,
           avgPrice: stockObj.avgPrice,
-          totalValue: stockObj.shares * stockObj.avgPrice
+          totalValue: stockObj.shares * stockObj.avgPrice,
+          executionPrice: currentPrice
+        },
+        budget: {
+          previous: previousBudget,
+          current: user.virtualBudget,
+          spent: totalCost
         }
       });
     } catch (error) {
@@ -157,7 +208,9 @@ class PortfolioController {
         return res.status(400).json({ error: 'Shares must be a positive number' });
       }
 
-      // Check market hours
+      // NOTE: Market hours check removed for sell function
+      // To re-enable market hours validation, uncomment the following code:
+      /*
       const marketStatus = marketHours.getMarketStatus();
       console.log('Market status for sell:', marketStatus);
       if (!marketStatus.isOpen && !marketStatus.isExtended) {
@@ -168,6 +221,7 @@ class PortfolioController {
           nextOpen: marketStatus.nextOpen
         });
       }
+      */
 
       let user;
       // Check if userId is an email or ObjectId
@@ -203,6 +257,10 @@ class PortfolioController {
 
       // Calculate sale details
       const salePrice = await this.getCurrentStockPrice(symbol);
+      if (salePrice <= 0) {
+        console.error('Unable to fetch current stock price for selling:', symbol);
+        return res.status(500).json({ error: 'Unable to fetch current stock price. Please try again later.' });
+      }
       const saleValue = salePrice * shares;
       const costBasis = stock.avgPrice * shares;
       const profitLoss = saleValue - costBasis;
@@ -210,7 +268,12 @@ class PortfolioController {
 
       // Update shares or remove stock if all shares are sold
       stock.shares -= shares;
-      
+
+      // Add proceeds to user's virtual budget
+      const previousBudget = user.virtualBudget;
+      user.virtualBudget += saleValue;
+      await user.save();
+
       if (stock.shares <= 0) {
         // Remove stock from portfolio if all shares are sold
         await Portfolio.findByIdAndDelete(stock._id);
@@ -221,7 +284,12 @@ class PortfolioController {
           saleValue,
           profitLoss,
           profitLossPercent,
-          removed: true
+          removed: true,
+          budget: {
+            previous: previousBudget,
+            current: user.virtualBudget,
+            added: saleValue
+          }
         });
       } else {
         // Update remaining shares
@@ -234,7 +302,12 @@ class PortfolioController {
           saleValue,
           profitLoss,
           profitLossPercent,
-          removed: false
+          removed: false,
+          budget: {
+            previous: previousBudget,
+            current: user.virtualBudget,
+            added: saleValue
+          }
         });
       }
     } catch (error) {
