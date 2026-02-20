@@ -205,10 +205,47 @@ const updateUser = async (req, res) => {
   }
 };
 
+// @desc    Get user profile with virtual budget
+// @route   GET /api/users/profile/:userId
+// @access  Public (for trading functionality)
+const getUserProfile = async (req, res) => {
+  try {
+    const { userId } = req.params;
+    console.log('getUserProfile called with userId:', userId);
+    
+    let user;
+    // Check if userId is an email or ObjectId
+    if (userId.includes('@')) {
+      user = await User.findOne({ email: userId });
+    } else {
+      user = await User.findById(userId);
+    }
+    
+    if (!user) {
+      console.log('User not found for profile:', userId);
+      return res.status(404).json({ message: 'User not found' });
+    }
+    
+    res.json({
+      id: user.id,
+      username: user.username,
+      email: user.email,
+      firstName: user.firstName,
+      lastName: user.lastName,
+      virtualBudget: user.virtualBudget,
+      date: user.date
+    });
+  } catch (err) {
+    console.error('Error in getUserProfile:', err.message);
+    res.status(500).json({ message: 'Server error' });
+  }
+};
+
 module.exports = {
   registerUser,
   loginUser,
   getUser,
   deleteUser,
-  updateUser
+  updateUser,
+  getUserProfile
 };

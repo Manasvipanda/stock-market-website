@@ -32,4 +32,9 @@ router.put('/update', auth, UserController.updateUser);
 // @access  Private
 router.delete('/delete', auth, UserController.deleteUser);
 
+// @route   GET /api/users/profile/:userId
+// @desc    Get user profile with virtual budget
+// @access  Public (for trading functionality)
+router.get('/profile/:userId', UserController.getUserProfile);
+
 module.exports = router;

@@ -597,7 +597,14 @@ class StockController {
               const mockData = this.getMockStock(symbol);
               prices[symbol] = mockData.price;
             } else {
-              prices[symbol] = parseFloat(quote['05. price']);
+              const price = parseFloat(quote['05. price']);
+              if (price > 0) {
+                prices[symbol] = price;
+              } else {
+                console.log(`Invalid price ${price} for ${symbol}, using mock price`);
+                const mockData = this.getMockStock(symbol);
+                prices[symbol] = mockData.price;
+              }
             }
           } catch (error) {
             console.error(`Error fetching ${symbol}:`, error.message);

@@ -35,6 +35,11 @@ const userSchema = new mongoose.Schema({
     required: true,
     minlength: 6
   },
+  virtualBudget: {
+    type: Number,
+    default: 100000, // Default $100,000 virtual budget for paper trading
+    min: 0
+  },
   date: {
     type: Date,
     default: Date.now
